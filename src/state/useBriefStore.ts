@@ -186,6 +186,8 @@ export function useBriefStore() {
             rawRequest,
             title,
             extractionMode: 'gemini',
+            extractionModel: aiResult.model,
+            extractionFallbackUsed: false,
             requirements: aiResult.requirements,
             vagueFindings,
             downgradedCount: aiResult.downgradedCount,
@@ -206,7 +208,9 @@ export function useBriefStore() {
         }
 
         // Safe, quiet fallback to Built-In Check (no scary HTTP 503 messages)
-        const { brief } = buildBriefFromRequest(rawRequest, title);
+        const { brief } = buildBriefFromRequest(rawRequest, title, {
+          extractionFallbackUsed: true,
+        });
         setActiveBrief(brief);
         setActiveTab('requirements');
         setFocusedRequirementId(null);

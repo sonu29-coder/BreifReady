@@ -55,7 +55,7 @@ describe('server geminiExtractHandler', () => {
   });
 
   it('downgrades hallucinated unverified quotes from CONFIRMED to UNCLEAR', async () => {
-    const rawRequest = 'Build a modern website quickly.';
+    const rawRequest = 'Build a 5-page portfolio website quickly.';
     const res = await handleGeminiExtractRequest(
       { rawRequest },
       {
@@ -70,9 +70,9 @@ describe('server geminiExtractHandler', () => {
                       requirements: [
                         {
                           category: 'goal',
-                          statement: 'Build a modern website',
+                          statement: 'Build a 5-page portfolio website',
                           status: 'CONFIRMED',
-                          sourceQuote: 'Build a modern website',
+                          sourceQuote: 'Build a 5-page portfolio website',
                         },
                         {
                           category: 'budget',
@@ -103,6 +103,57 @@ describe('server geminiExtractHandler', () => {
     expect(budget.status).toBe('UNCLEAR');
     expect(budget.originalStatus).toBe('CONFIRMED');
     expect(budget.quoteVerified).toBe(false);
+  });
+
+  it('downgrades bare generic nouns and fuzzy words even when quote matches verbatim', async () => {
+    const rawRequest = 'Build a modern website quickly.';
+    const res = await handleGeminiExtractRequest(
+      { rawRequest },
+      {
+        apiKey: 'test-key',
+        fetchImpl: mockFetchReturning(200, {
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      requirements: [
+                        {
+                          category: 'goal',
+                          statement: 'Build a modern website',
+                          status: 'CONFIRMED',
+                          sourceQuote: 'modern',
+                        },
+                        {
+                          category: 'platform',
+                          statement: 'Website',
+                          status: 'CONFIRMED',
+                          sourceQuote: 'website',
+                        },
+                        {
+                          category: 'timeline',
+                          statement: 'Quick delivery',
+                          status: 'CONFIRMED',
+                          sourceQuote: 'quickly',
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      }
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.body.downgradedCount).toBe(3);
+    const reqs = res.body.requirements as RequirementItem[];
+    expect(reqs.find((r) => r.category === 'goal')?.status).toBe('UNCLEAR');
+    expect(reqs.find((r) => r.category === 'platform')?.status).toBe('UNCLEAR');
+    expect(reqs.find((r) => r.category === 'timeline')?.status).toBe('UNCLEAR');
   });
 
   it('retries automatically on a temporary 503 spike and succeeds', async () => {

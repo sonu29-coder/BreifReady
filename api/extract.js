@@ -155,6 +155,120 @@ function findExactQuoteSpan(sourceText, quote) {
   };
 }
 
+const BARE_GENERIC_NOUN_PATTERN =
+  /^(?:(?:a|an|the|my|our|your|new|this|that)\s+)*(?:web\s?site|site|web\s?app|web application|mobile app|app|application|platform|portal|project|page|pages|system|tool|thing|stuff|solution)[.!?,;:\s]*$/i;
+
+const CONCRETE_TIMELINE_PATTERN =
+  /\b(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4}|q[1-4](?:\s+\d{4})?|\d+\s+(?:days?|weeks?|months?))\b/i;
+
+const CONCRETE_BUDGET_PATTERN =
+  /(?:[$₹€£]\s?\d|\b(?:usd|inr|eur|gbp|rs\.?)\s?\d|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:usd|inr|eur|gbp|dollars?|rupees?|euros?|pounds?)\b)/i;
+
+const VAGUE_GUARD_RULES = [
+  { pattern: /\bas soon as possible\b/i, category: 'timeline' },
+  { pattern: /\bright away\b/i, category: 'timeline' },
+  { pattern: /\bquickly\b/i, category: 'timeline' },
+  { pattern: /\basap\b/i, category: 'timeline' },
+  { pattern: /\burgent(?:ly)?\b/i, category: 'timeline' },
+  { pattern: /\bimmediately\b/i, category: 'timeline' },
+  { pattern: /\bsoon\b/i, category: 'timeline' },
+  { pattern: /\bshortly\b/i, category: 'timeline' },
+  { pattern: /\bfast\b/i, category: 'timeline' },
+  { pattern: /\bmodern\b/i, category: 'goal' },
+  { pattern: /\bclean\b/i, category: 'goal' },
+  { pattern: /\bsleek\b/i, category: 'goal' },
+  { pattern: /\bminimal(?:ist)?\b/i, category: 'goal' },
+  { pattern: /\bprofessional\b/i, category: 'goal' },
+  { pattern: /\battractive\b/i, category: 'goal' },
+  { pattern: /\bnice\b/i, category: 'goal' },
+  { pattern: /\bcool\b/i, category: 'goal' },
+  { pattern: /\bstunning\b/i, category: 'goal' },
+  { pattern: /\bfresh\b/i, category: 'goal' },
+  { pattern: /\bengaging\b/i, category: 'goal' },
+  { pattern: /\bsimple\b/i, category: 'features' },
+  { pattern: /\bbasic\b/i, category: 'features' },
+  { pattern: /\bstandard\b/i, category: 'features' },
+  { pattern: /\btypical\b/i, category: 'features' },
+  { pattern: /\busual\b/i, category: 'features' },
+  { pattern: /\buser[- ]friendly\b/i, category: 'users' },
+  { pattern: /\bintuitive\b/i, category: 'users' },
+  { pattern: /\beasy to use\b/i, category: 'users' },
+  { pattern: /\ba few\b/i, category: 'pages' },
+  { pattern: /\bsome\b/i, category: 'general' },
+  { pattern: /\bseveral\b/i, category: 'general' },
+  { pattern: /\bvarious\b/i, category: 'general' },
+  { pattern: /\band more\b/i, category: 'features' },
+  { pattern: /\betc\.?\b/i, category: 'general' },
+  { pattern: /\beverything\b/i, category: 'features' },
+  { pattern: /\bthings\b/i, category: 'general' },
+  { pattern: /\bstuff\b/i, category: 'general' },
+  { pattern: /\bbudget[- ]friendly\b/i, category: 'budget' },
+  { pattern: /\baffordable\b/i, category: 'budget' },
+  { pattern: /\bcheap\b/i, category: 'budget' },
+  { pattern: /\breasonable\b/i, category: 'budget' },
+  { pattern: /\blow[- ]cost\b/i, category: 'budget' },
+  { pattern: /\bmobile[- ]friendly\b/i, category: 'platform' },
+  { pattern: /\bseo[- ]friendly\b/i, category: 'constraints' },
+  { pattern: /\bscalable\b/i, category: 'constraints' },
+  { pattern: /\bsecure\b/i, category: 'constraints' },
+  { pattern: /\brobust\b/i, category: 'constraints' },
+  { pattern: /\bflexible\b/i, category: 'general' },
+  { pattern: /\blike\s+(?:[A-Z][a-zA-Z0-9]+|that|this)\b/, category: 'constraints' },
+];
+
+const ALWAYS_VAGUE_CATEGORIES = new Set([
+  'goal',
+  'features',
+  'timeline',
+  'budget',
+  'pages',
+  'users',
+  'platform',
+  'constraints',
+  'general',
+]);
+
+function enforceNoVagueConfirmed(requirements) {
+  let vagueDowngradedCount = 0;
+  const checked = requirements.map((item) => {
+    if (item.status !== 'CONFIRMED') return item;
+    const trimmed = typeof item.sourceQuote === 'string' ? item.sourceQuote.trim() : '';
+    if (!trimmed) return item;
+
+    let reason = null;
+    if (BARE_GENERIC_NOUN_PATTERN.test(trimmed)) {
+      reason = `Quote "${trimmed}" is too generic on its own to confirm specifics.`;
+    } else {
+      for (const rule of VAGUE_GUARD_RULES) {
+        const relevant =
+          rule.category === item.category ||
+          rule.category === 'general' ||
+          rule.category === 'goal' ||
+          (item.category === 'definition_of_done' && ALWAYS_VAGUE_CATEGORIES.has(rule.category));
+        if (!relevant) continue;
+
+        const match = trimmed.match(rule.pattern);
+        if (!match) continue;
+        if (item.category === 'timeline' && CONCRETE_TIMELINE_PATTERN.test(trimmed)) continue;
+        if (item.category === 'budget' && CONCRETE_BUDGET_PATTERN.test(trimmed)) continue;
+
+        reason = `Contains subjective/vague wording ("${match[0].trim()}") that needs clarification.`;
+        break;
+      }
+    }
+
+    if (!reason) return item;
+    vagueDowngradedCount += 1;
+    return {
+      ...item,
+      status: 'UNCLEAR',
+      originalStatus: item.originalStatus ?? 'CONFIRMED',
+      validationNote: `Downgraded from CONFIRMED to UNCLEAR: ${reason}`,
+    };
+  });
+  return { requirements: checked, vagueDowngradedCount };
+}
+
 function enforceNoQuoteNoConfirmed(sourceText, requirements) {
   let downgradedCount = 0;
   const validated = requirements.map((item) => {
@@ -361,12 +475,13 @@ export default async function handler(req, res) {
       };
     });
 
-    const { requirements, downgradedCount } = enforceNoQuoteNoConfirmed(candidate, assembled);
+    const quoteCheck = enforceNoQuoteNoConfirmed(candidate, assembled);
+    const vagueCheck = enforceNoVagueConfirmed(quoteCheck.requirements);
     sendJson(res, 200, {
       provider: 'gemini',
       model,
-      requirements,
-      downgradedCount,
+      requirements: vagueCheck.requirements,
+      downgradedCount: quoteCheck.downgradedCount + vagueCheck.vagueDowngradedCount,
     });
   } catch (err) {
     sendJson(res, 500, {

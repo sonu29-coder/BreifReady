@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { enforceNoQuoteNoConfirmed } from './quoteValidator.ts';
+import { enforceNoVagueConfirmed } from './vagueGuard.ts';
 import { RequirementItemSchema } from './schemaValidator.ts';
 import type { RequirementItem } from '../types/brief.ts';
 
@@ -100,18 +101,22 @@ export async function requestServerGeminiExtraction(
       };
     }
 
-    // Second independent zero-hallucination gate on the client
-    const { requirements, downgradedCount } = enforceNoQuoteNoConfirmed(
+    // Second independent zero-hallucination + fuzzy-word gate on the client
+    const { requirements: quoteChecked, downgradedCount } = enforceNoQuoteNoConfirmed(
       rawRequest,
       parsed.data.requirements
     );
+    const { requirements, vagueDowngradedCount } = enforceNoVagueConfirmed(quoteChecked);
 
     return {
       ok: true,
       provider: parsed.data.provider,
       model: parsed.data.model,
       requirements,
-      downgradedCount: Math.max(parsed.data.downgradedCount, downgradedCount),
+      downgradedCount: Math.max(
+        parsed.data.downgradedCount,
+        downgradedCount + vagueDowngradedCount
+      ),
     };
   } catch {
     return {

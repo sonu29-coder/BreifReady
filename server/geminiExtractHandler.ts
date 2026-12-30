@@ -1,6 +1,7 @@
 import { ORIGINAL_SOURCE_ID, ORIGINAL_SOURCE_LABEL, TO_BE_CONFIRMED } from '../src/config/examples.ts';
 import { REQUIREMENT_CATEGORIES } from '../src/config/requirementCategories.ts';
 import { enforceNoQuoteNoConfirmed } from '../src/lib/quoteValidator.ts';
+import { enforceNoVagueConfirmed } from '../src/lib/vagueGuard.ts';
 import { ExtractionOutputContractSchema } from '../src/lib/schemaValidator.ts';
 import type { RequirementItem } from '../src/types/brief.ts';
 
@@ -87,7 +88,12 @@ function mapContractToRequirements(
     };
   });
 
-  return enforceNoQuoteNoConfirmed(rawRequest, assembled);
+  const quoteValidated = enforceNoQuoteNoConfirmed(rawRequest, assembled);
+  const vagueValidated = enforceNoVagueConfirmed(quoteValidated.requirements);
+  return {
+    requirements: vagueValidated.requirements,
+    downgradedCount: quoteValidated.downgradedCount + vagueValidated.vagueDowngradedCount,
+  };
 }
 
 /**

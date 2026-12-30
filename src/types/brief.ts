@@ -116,6 +116,8 @@ export interface BriefProject {
   replies: ClientReply[];
   summary: string;
   extractionMode: ExtractionMode;
+  extractionModel?: string | null;
+  extractionFallbackUsed?: boolean;
   requirements: RequirementItem[];
   vagueFindings: VagueFinding[];
   contradictions: ContradictionAlert[];

@@ -138,6 +138,8 @@ export const BriefProjectSchema = z
     replies: z.array(ClientReplySchema).default([]),
     summary: z.string(),
     extractionMode: ExtractionModeSchema.default('rules'),
+    extractionModel: z.string().nullable().optional(),
+    extractionFallbackUsed: z.boolean().optional(),
     requirements: z.array(RequirementItemSchema),
     vagueFindings: z.array(VagueFindingSchema),
     contradictions: z.array(ContradictionAlertSchema).default([]),

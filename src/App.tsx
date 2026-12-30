@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   Check,
   CheckSquare,
+  Cpu,
   Download,
   HelpCircle,
   ListChecks,
@@ -213,6 +214,38 @@ export default function App() {
                     }`}
                   >
                     {activeBrief.humanReviewed ? 'Ready to share' : 'Draft · Review pending'}
+                  </span>
+                  <span
+                    title={
+                      activeBrief.extractionMode === 'gemini'
+                        ? `Checked by Gemini AI (${activeBrief.extractionModel || 'server model'}) with exact quote & fuzzy-word rules.`
+                        : activeBrief.extractionFallbackUsed
+                          ? 'AI Helper was temporarily busy, so BriefReady ran the deterministic Built-In Check.'
+                          : 'Checked offline by the deterministic Built-In Check.'
+                    }
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      activeBrief.extractionMode === 'gemini'
+                        ? 'bg-[#eef0ff] text-[#4556b8] ring-1 ring-[#d8dcf8]'
+                        : activeBrief.extractionFallbackUsed
+                          ? 'bg-[#fff5e4] text-[#9b6114] ring-1 ring-[#f2dcb3]'
+                          : 'bg-[#edf7fa] text-[#356b7e] ring-1 ring-[#cde4ec]'
+                    }`}
+                  >
+                    {activeBrief.extractionMode === 'gemini' ? (
+                      <>
+                        <Sparkles className="h-3 w-3" aria-hidden="true" />
+                        {activeBrief.extractionModel
+                          ? `AI · ${activeBrief.extractionModel}`
+                          : 'AI Helper'}
+                      </>
+                    ) : (
+                      <>
+                        <Cpu className="h-3 w-3" aria-hidden="true" />
+                        {activeBrief.extractionFallbackUsed
+                          ? 'Built-In Check (AI busy)'
+                          : 'Built-In Check'}
+                      </>
+                    )}
                   </span>
                 </div>
                 <p className="mt-1 flex items-center gap-1.5 text-xs text-[#627783]">

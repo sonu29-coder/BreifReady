@@ -71,6 +71,8 @@ export function assembleBriefFromExtracted(params: {
   rawRequest: string;
   title?: string;
   extractionMode: ExtractionMode;
+  extractionModel?: string | null;
+  extractionFallbackUsed?: boolean;
   requirements: RequirementItem[];
   vagueFindings: VagueFinding[];
   downgradedCount: number;
@@ -106,6 +108,8 @@ export function assembleBriefFromExtracted(params: {
     replies: [],
     summary,
     extractionMode: params.extractionMode,
+    extractionModel: params.extractionModel ?? null,
+    extractionFallbackUsed: params.extractionFallbackUsed ?? false,
     requirements: taggedRequirements,
     vagueFindings: taggedVague,
     contradictions,
@@ -117,8 +121,10 @@ export function assembleBriefFromExtracted(params: {
         timestamp: now,
         message:
           params.extractionMode === 'gemini'
-            ? 'Brief created with AI Helper (server-side Gemini) and exact quote verification.'
-            : 'Brief created with Built-In Check and exact quote verification.',
+            ? `Brief created with AI Helper (${params.extractionModel ?? 'Gemini'}) and verified against exact wording & fuzzy-word rules.`
+            : params.extractionFallbackUsed
+              ? 'Brief created with Built-In Check (AI Helper was temporarily busy).'
+              : 'Brief created with Built-In Check and exact quote verification.',
       },
     ],
     humanReviewed: false,
@@ -132,7 +138,8 @@ export function assembleBriefFromExtracted(params: {
 
 export function buildBriefFromRequest(
   rawRequest: string,
-  title = ''
+  title = '',
+  options?: { extractionFallbackUsed?: boolean }
 ): { brief: BriefProject; downgradedCount: number } {
   const { requirements, vagueFindings, downgradedCount } =
     extractRequirementsFromRequest(rawRequest);
@@ -141,6 +148,8 @@ export function buildBriefFromRequest(
     rawRequest,
     title,
     extractionMode: 'rules',
+    extractionModel: null,
+    extractionFallbackUsed: options?.extractionFallbackUsed ?? false,
     requirements,
     vagueFindings,
     downgradedCount,
