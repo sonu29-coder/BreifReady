@@ -11,6 +11,75 @@ const ORIGINAL_SOURCE_ID = 'original';
 const ORIGINAL_SOURCE_LABEL = 'Original Request';
 const MAX_REQUEST_LENGTH = 20000;
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-flash-lite-latest',
+  'gemini-flash-latest',
+];
+const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function callGeminiWithRetry(apiKey, preferredModel, candidate) {
+  const models = [preferredModel, ...FALLBACK_MODELS.filter((m) => m !== preferredModel)];
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: buildSystemPrompt() }] },
+    contents: [{ role: 'user', parts: [{ text: candidate }] }],
+    generationConfig: {
+      temperature: 0,
+      responseMimeType: 'application/json',
+    },
+  });
+
+  let lastResponse = null;
+  let lastModel = preferredModel;
+
+  for (const model of models) {
+    lastModel = model;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let res;
+      try {
+        res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body,
+        });
+      } catch {
+        res = null;
+      }
+
+      if (res && res.ok) {
+        return { ok: true, response: res, model };
+      }
+
+      lastResponse = res;
+      const status = res ? res.status : 0;
+
+      // Retry once briefly on temporary high-demand/rate-limit spikes
+      if (attempt === 0 && (status === 429 || status === 503)) {
+        await sleep(600);
+        continue;
+      }
+
+      // On model unavailable / high demand, move to next fallback model
+      if (status === 404 || RETRYABLE_STATUSES.has(status) || status === 0) {
+        break;
+      }
+
+      // Non-retryable client/auth error (e.g., 401/403)
+      return { ok: false, response: res, model };
+    }
+  }
+
+  return { ok: false, response: lastResponse, model: lastModel };
+}
 
 const CATEGORIES = [
   { id: 'goal', label: 'Project Goal & Scope' },
@@ -180,35 +249,19 @@ export default async function handler(req, res) {
       return;
     }
 
-    const model = (process.env.GEMINI_MODEL || '').trim() || DEFAULT_GEMINI_MODEL;
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const preferredModel = (process.env.GEMINI_MODEL || '').trim() || DEFAULT_GEMINI_MODEL;
+    const call = await callGeminiWithRetry(apiKey, preferredModel, candidate);
+    const model = call.model;
 
-    let upstream;
-    try {
-      upstream = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: buildSystemPrompt() }] },
-          contents: [{ role: 'user', parts: [{ text: candidate }] }],
-          generationConfig: {
-            temperature: 0,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
-    } catch {
-      sendJson(res, 502, {
-        error: 'Could not reach the Gemini API from the server.',
-        code: 'UPSTREAM_NETWORK_ERROR',
-      });
-      return;
-    }
-
-    if (!upstream.ok) {
+    if (!call.ok) {
+      if (!call.response) {
+        sendJson(res, 502, {
+          error: 'AI Helper is temporarily unreachable.',
+          code: 'UPSTREAM_NETWORK_ERROR',
+        });
+        return;
+      }
+      const upstream = call.response;
       let upstreamMessage = '';
       try {
         const errJson = await upstream.json();
@@ -218,13 +271,22 @@ export default async function handler(req, res) {
       } catch {
         upstreamMessage = '';
       }
+      const code =
+        upstream.status === 503 || upstream.status === 429
+          ? 'UPSTREAM_BUSY'
+          : 'UPSTREAM_ERROR';
       const detail = upstreamMessage ? ` (${upstreamMessage})` : '';
       sendJson(res, 502, {
-        error: `Gemini API returned HTTP ${upstream.status}${detail}.`,
-        code: 'UPSTREAM_ERROR',
+        error:
+          code === 'UPSTREAM_BUSY'
+            ? 'AI Helper is busy right now.'
+            : `Gemini API returned HTTP ${upstream.status}${detail}.`,
+        code,
       });
       return;
     }
+
+    const upstream = call.response;
 
     let textOutput;
     try {

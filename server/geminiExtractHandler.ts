@@ -17,6 +17,16 @@ export interface GeminiHandlerResponse {
 
 const MAX_REQUEST_LENGTH = 20_000;
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-flash-lite-latest',
+  'gemini-flash-latest',
+];
+const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function buildSystemPrompt(): string {
   const categoryList = REQUIREMENT_CATEGORIES.map((c) => `${c.id} (${c.label})`).join(', ');
@@ -125,39 +135,72 @@ export async function handleGeminiExtractRequest(
     };
   }
 
-  const model = (options.model ?? '').trim() || DEFAULT_GEMINI_MODEL;
+  const preferredModel = (options.model ?? '').trim() || DEFAULT_GEMINI_MODEL;
   const fetchFn = options.fetchImpl ?? fetch;
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-
-  let upstream: Response;
-  try {
-    upstream = await fetchFn(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
+  const models = [preferredModel, ...FALLBACK_MODELS.filter((m) => m !== preferredModel)];
+  const requestBody = JSON.stringify({
+    systemInstruction: {
+      parts: [{ text: buildSystemPrompt() }],
+    },
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: candidate }],
       },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: buildSystemPrompt() }],
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: candidate }],
+    ],
+    generationConfig: {
+      temperature: 0,
+      responseMimeType: 'application/json',
+    },
+  });
+
+  let upstream: Response | null = null;
+  let model = preferredModel;
+
+  for (const currentModel of models) {
+    model = currentModel;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(currentModel)}:generateContent`;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        upstream = await fetchFn(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
           },
-        ],
-        generationConfig: {
-          temperature: 0,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
-  } catch {
+          body: requestBody,
+        });
+      } catch {
+        upstream = null;
+      }
+
+      if (upstream && upstream.ok) break;
+
+      const status = upstream ? upstream.status : 0;
+      if (attempt === 0 && (status === 429 || status === 503)) {
+        await delay(options.fetchImpl ? 0 : 600);
+        continue;
+      }
+      if (status === 404 || RETRYABLE_STATUSES.has(status) || status === 0) {
+        break;
+      }
+      // Non-retryable error (e.g., 401/403)
+      attempt = 2;
+      break;
+    }
+
+    if (upstream && upstream.ok) break;
+    if (upstream && !RETRYABLE_STATUSES.has(upstream.status) && upstream.status !== 404) {
+      break;
+    }
+  }
+
+  if (!upstream) {
     return {
       status: 502,
       body: {
-        error: 'Could not reach the Gemini API from the server.',
+        error: 'AI Helper is temporarily unreachable.',
         code: 'UPSTREAM_NETWORK_ERROR',
       },
     };
@@ -176,12 +219,19 @@ export async function handleGeminiExtractRequest(
       upstreamMessage = '';
     }
 
+    const code =
+      upstream.status === 503 || upstream.status === 429
+        ? 'UPSTREAM_BUSY'
+        : 'UPSTREAM_ERROR';
     const detail = upstreamMessage ? ` (${upstreamMessage})` : '';
     return {
       status: 502,
       body: {
-        error: `Gemini API returned HTTP ${upstream.status}${detail}.`,
-        code: 'UPSTREAM_ERROR',
+        error:
+          code === 'UPSTREAM_BUSY'
+            ? 'AI Helper is busy right now.'
+            : `Gemini API returned HTTP ${upstream.status}${detail}.`,
+        code,
       },
     };
   }

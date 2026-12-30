@@ -104,4 +104,52 @@ describe('server geminiExtractHandler', () => {
     expect(budget.originalStatus).toBe('CONFIRMED');
     expect(budget.quoteVerified).toBe(false);
   });
+
+  it('retries automatically on a temporary 503 spike and succeeds', async () => {
+    let calls = 0;
+    const flakyFetch: typeof fetch = async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response(
+          JSON.stringify({ error: { message: 'High demand' } }),
+          { status: 503, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      requirements: [
+                        {
+                          category: 'timeline',
+                          statement: 'Launch wording is vague',
+                          status: 'UNCLEAR',
+                          sourceQuote: 'quickly',
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const res = await handleGeminiExtractRequest(
+      { rawRequest: 'Build a modern website quickly.' },
+      { apiKey: 'test-key', fetchImpl: flakyFetch }
+    );
+
+    expect(calls).toBe(2);
+    expect(res.status).toBe(200);
+    const reqs = res.body.requirements as RequirementItem[];
+    expect(reqs.find((r) => r.category === 'timeline')?.status).toBe('UNCLEAR');
+  });
 });

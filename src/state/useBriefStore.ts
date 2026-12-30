@@ -196,24 +196,27 @@ export function useBriefStore() {
 
           if (downgradedCount > 0) {
             showToast(
-              `Gemini analysed (${aiResult.model}). ${downgradedCount} unverified item(s) downgraded to UNCLEAR.`,
+              `Checked with AI Helper. ${downgradedCount} unverified item(s) moved to Needs clarity.`,
               'warning'
             );
           } else {
-            showToast(
-              `Analysed with server-side Gemini (${aiResult.model}) & quote verification.`,
-              'success'
-            );
+            showToast('Checked with AI Helper & verified exact words.', 'success');
           }
           return;
         }
 
-        // Safe automatic fallback to rule-based extraction
+        // Safe, quiet fallback to Built-In Check (no scary HTTP 503 messages)
         const { brief } = buildBriefFromRequest(rawRequest, title);
         setActiveBrief(brief);
         setActiveTab('requirements');
         setFocusedRequirementId(null);
-        showToast(`${aiResult.error} Used rule-based extraction instead.`, 'warning');
+        const friendlyFallback =
+          aiResult.code === 'UPSTREAM_BUSY' || aiResult.code === 'UPSTREAM_NETWORK_ERROR'
+            ? 'AI Helper is busy right now — we used the Built-In Check so you can keep going.'
+            : aiResult.code === 'GEMINI_NOT_CONFIGURED'
+              ? 'AI Helper is not turned on yet — we used the Built-In Check instead.'
+              : 'AI Helper hit a quick hiccup — we used the Built-In Check instead.';
+        showToast(friendlyFallback, 'info');
         return;
       }
 
